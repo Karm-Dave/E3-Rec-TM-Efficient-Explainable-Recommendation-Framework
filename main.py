@@ -1,91 +1,114 @@
 import argparse
-from datetime import datetime
 from pathlib import Path
+from typing import Dict, List
 
 from training.trainer import Trainer
-from utils.config import load_config, resolve_device, save_config, save_json, seed_everything
-from utils.preprocess import preprocess_amazon
+from utils.config import load_config, resolve_device, save_json, seed_everything
+from utils.preprocess import preprocess_all_datasets
+from visualization.visualization import generate_required_plots
 
 
-def _processed_artifacts_exist(processed_dir: str) -> bool:
-    base = Path(processed_dir)
-    needed = ["id_maps.pkl", "sequences.pkl", "train.pkl", "val.pkl", "test.pkl"]
-    return all((base / name).exists() for name in needed)
+def _result_path(config: dict, dataset: str, variant: str) -> Path:
+    return Path(config["output"]["results_root"]) / dataset / variant / "summary.json"
 
 
-def _build_claim_report(summary: dict) -> dict:
-    main = summary["main"]
-    report = {
-        "claim_1_compute_efficient_framework": {
-            "implemented_components": [
-                "contrastive item pretraining",
-                "sparse transformer user encoder",
-                "adaptive mutual-information router",
-            ],
-            "evidence": {
-                "pretraining_loss": main["pretrain"]["contrastive_pretrain_loss"],
-                "num_parameters": main["num_parameters"],
-            },
-        },
-        "claim_2_information_bottleneck_objective": {
-            "implemented": True,
-            "ib_terms": ["ranking", "kl", "mi_proxy", "route_entropy"],
-            "special_case_support_in_code": [
-                "beta=alpha=gamma=0 gives pure ranking objective",
-                "non-zero beta/alpha/gamma enables compression + MI routing objective",
-            ],
-        },
-        "claim_3_gnn_and_meta_adapter_for_cold_start": {
-            "implemented_components": ["lightweight gnn", "meta adapter"],
-            "enabled_in_main_run": {
-                "use_gnn": main["config"]["model"]["use_gnn"],
-                "use_meta_adapter": main["config"]["model"]["use_meta_adapter"],
-            },
-        },
-        "claim_4_efficiency_tradeoff": summary.get("comparison", {}),
-        "note": "Kaggle GPU reproducibility is supported by device config and deterministic seeds; this run may execute on CPU if GPU is unavailable.",
-    }
-    return report
+def _save_run_summary(config: dict, dataset: str, variant: str, summary: dict) -> None:
+    path = _result_path(config, dataset, variant)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    save_json(summary, path)
+
+
+def _run_dataset(config: dict, dataset: str, variants: List[dict], device) -> Dict[str, dict]:
+    trainer = Trainer(config=config, dataset_name=dataset, device=device)
+    outputs: Dict[str, dict] = {}
+    for spec in variants:
+        seed_everything(int(config["runtime"]["seed"]), bool(config["runtime"]["deterministic"]))
+        summary = trainer.run_single(model_name=spec["model_name"], variant_name=spec["variant_name"])
+        outputs[spec["variant_name"]] = summary
+        _save_run_summary(config, dataset, spec["variant_name"], summary)
+        print(f"[{dataset}] {spec['variant_name']} done: HR@10={summary['HR@10']:.4f}")
+    return outputs
+
+
+def _build_variants(config: dict) -> Dict[str, List[dict]]:
+    beauty_variants: List[dict] = []
+    for model_name in config["experiments"]["beauty_models"]:
+        if model_name == "e3_rectm":
+            beauty_variants.append({"model_name": model_name, "variant_name": "FULL"})
+        else:
+            beauty_variants.append({"model_name": model_name, "variant_name": model_name})
+    for ablation_name in config["experiments"]["beauty_ablations"]:
+        beauty_variants.append({"model_name": "e3_rectm", "variant_name": ablation_name})
+
+    ml_variants: List[dict] = []
+    for model_name in config["experiments"]["ml1m_models"]:
+        if model_name == "e3_rectm":
+            ml_variants.append({"model_name": model_name, "variant_name": "FULL"})
+        else:
+            ml_variants.append({"model_name": model_name, "variant_name": model_name})
+    return {"beauty": beauty_variants, "ml1m": ml_variants}
+
+
+def _export_main_table(config: dict, run_outputs: Dict[str, Dict[str, dict]]) -> None:
+    model_map = [
+        ("gru4rec", "GRU4Rec"),
+        ("sasrec", "SASRec"),
+        ("lightgcn", "LightGCN"),
+        ("dense_baseline", "Dense"),
+        ("FULL", "Ours"),
+    ]
+    rows = []
+    for dataset_name, label in [("beauty", "Beauty"), ("ml1m", "ML-1M")]:
+        for variant_name, model_label in model_map:
+            metrics = run_outputs[dataset_name][variant_name]
+            rows.append(
+                {
+                    "Dataset": label,
+                    "Model": model_label,
+                    "HR@10": metrics["HR@10"],
+                    "NDCG@10": metrics["NDCG@10"],
+                    "MRR@10": metrics["MRR@10"],
+                }
+            )
+
+    tables_root = Path(config["output"]["tables_root"])
+    tables_root.mkdir(parents=True, exist_ok=True)
+    save_json({"rows": rows}, tables_root / "final_metrics.json")
+
+    md_lines = ["| Dataset | Model | HR@10 | NDCG@10 | MRR@10 |", "| --- | --- | --- | --- | --- |"]
+    for row in rows:
+        md_lines.append(
+            f"| {row['Dataset']} | {row['Model']} | {row['HR@10']:.4f} | {row['NDCG@10']:.4f} | {row['MRR@10']:.4f} |"
+        )
+    (tables_root / "main_table.md").write_text("\n".join(md_lines), encoding="utf-8")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run two-dataset benchmark matrix and ablations.")
+    parser.add_argument("--config", type=str, default="configs/config.yaml")
+    parser.add_argument("--skip-preprocess", action="store_true")
+    return parser.parse_args()
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train and evaluate E3-Rec-TM+.")
-    parser.add_argument("--config", type=str, default="configs/config.yaml", help="Path to YAML config.")
-    parser.add_argument("--force-preprocess", action="store_true", help="Force regeneration of processed artifacts.")
-    parser.add_argument("--run-tag", type=str, default="", help="Optional folder suffix for results.")
-    args = parser.parse_args()
-
+    args = parse_args()
     config = load_config(args.config)
+
     seed_everything(int(config["runtime"]["seed"]), bool(config["runtime"]["deterministic"]))
     device = resolve_device(str(config["runtime"]["device"]))
+    if not args.skip_preprocess:
+        preprocess_stats = preprocess_all_datasets(config, datasets=["beauty", "ml1m"])
+        save_json(preprocess_stats, Path(config["output"]["tables_root"]) / "preprocess_stats.json")
 
-    needs_preprocess = args.force_preprocess or bool(config["training"]["run_preprocess"]) or (
-        not _processed_artifacts_exist(config["data"]["processed_dir"])
-    )
-    preprocess_stats = {}
-    if needs_preprocess:
-        preprocess_stats = preprocess_amazon(config)
-
-    trainer = Trainer(config=config, device=device)
-    summary = trainer.run()
-    summary["device_used"] = str(device)
-    summary["preprocess_stats"] = preprocess_stats
-
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"{timestamp}_{args.run_tag}" if args.run_tag else timestamp
-    result_dir = Path(config["output"]["results_dir"]) / run_name
-    result_dir.mkdir(parents=True, exist_ok=True)
-
-    save_config(config, result_dir / "config_snapshot.yaml")
-    save_json(summary, result_dir / "summary.json")
-    save_json(_build_claim_report(summary), result_dir / "claim_report.json")
-
-    latest_dir = Path(config["output"]["results_dir"]) / "latest"
-    latest_dir.mkdir(parents=True, exist_ok=True)
-    save_json(summary, latest_dir / "summary.json")
-    save_json(_build_claim_report(summary), latest_dir / "claim_report.json")
-
-    print(f"Run complete. Results stored in: {result_dir}")
+    variants = _build_variants(config)
+    run_outputs = {
+        "beauty": _run_dataset(config, "beauty", variants["beauty"], device=device),
+        "ml1m": _run_dataset(config, "ml1m", variants["ml1m"], device=device),
+    }
+    _export_main_table(config, run_outputs)
+    generate_required_plots(config=config, run_outputs=run_outputs)
+    save_json(run_outputs, Path(config["output"]["tables_root"]) / "all_run_metrics.json")
+    print("All experiments finished.")
 
 
 if __name__ == "__main__":

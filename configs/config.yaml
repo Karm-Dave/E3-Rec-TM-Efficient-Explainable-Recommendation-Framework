@@ -8,25 +8,48 @@ runtime:
   deterministic: true
 
 data:
-  raw_reviews_path: data/raw/All_Beauty_5.json
-  raw_meta_path: data/raw/meta_All_Beauty.json
-  processed_dir: data/processed
-  fraction: 0.7
+  fraction: 1.0
+  datasets:
+    beauty:
+      type: amazon_beauty
+      raw_reviews_path: data/raw/amazon_beauty/all_beauty.json
+      raw_meta_path: data/raw/amazon_beauty/meta_all_beauty.json
+    ml1m:
+      type: movielens_1m
+      ratings_path: data/raw/movielens_1m/ratings.dat
+  processed_root: data/processed
 
 preprocess:
-  min_rating: 4.0
   min_user_interactions: 5
   min_item_interactions: 5
-  max_raw_records: null
+  rating_threshold: 3.5
+  split: leave_one_out_chronological
   max_seq_len: 50
   graph_window_size: 3
+  max_raw_records: null
+
+training:
+  epochs: 50
+  batch_size: 256
+  learning_rate: 0.001
+  optimizer: adam
+  weight_decay: 0.00001
+  gradient_clip: 5.0
+  early_stopping_metric: HR@10
+  patience: 5
+  seed: 42
+  num_negatives: 50
+  contrastive_pretrain_epochs: 1
+  contrastive_batch_size: 256
 
 model:
   embedding_dim: 64
-  n_heads: 4
-  n_layers: 2
-  ff_dim: 128
+  hidden_dim: 64
+  num_layers: 2
   dropout: 0.2
+  max_seq_len: 50
+  n_heads: 4
+  ff_dim: 128
   sparse_window_size: 16
   gnn_layers: 1
   gnn_dropout: 0.1
@@ -44,26 +67,36 @@ losses:
   gamma_route: 0.005
   contrastive_temperature: 0.2
 
-training:
-  run_preprocess: true
-  contrastive_pretrain_epochs: 1
-  contrastive_batch_size: 256
-  epochs: 4
-  baseline_epochs: 2
-  batch_size: 128
-  learning_rate: 0.001
-  weight_decay: 0.00001
-  num_negatives: 30
-  grad_clip_norm: 5.0
-  early_stopping_patience: 2
-  run_baseline_comparison: true
-
 evaluation:
-  batch_size: 256
-  k_values:
+  ks:
     - 5
     - 10
+    - 20
+  full_ranking: true
+  mask_seen_items: true
+  batch_size: 512
+
+experiments:
+  beauty_models:
+    - gru4rec
+    - sasrec
+    - lightgcn
+    - dense_baseline
+    - e3_rectm
+  beauty_ablations:
+    - NO_GNN
+    - NO_ROUTER
+    - NO_META
+    - SEQ_ONLY
+    - NO_IB
+  ml1m_models:
+    - gru4rec
+    - sasrec
+    - lightgcn
+    - dense_baseline
+    - e3_rectm
 
 output:
-  checkpoint_dir: checkpoints
-  results_dir: results
+  checkpoint_root: checkpoints
+  results_root: results
+  tables_root: tables

@@ -1,177 +1,66 @@
-import argparse
-import json
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict
 
 import matplotlib.pyplot as plt
 
 
-def _load_summary_paths(results_dir: Path) -> List[Tuple[str, Path]]:
-    runs: List[Tuple[str, Path]] = []
-    for run_dir in sorted(results_dir.iterdir()):
-        if not run_dir.is_dir() or run_dir.name == "latest":
-            continue
-        summary_path = run_dir / "summary.json"
-        if summary_path.exists():
-            runs.append((run_dir.name, summary_path))
-    return runs
-
-
-def _read_json(path: Path) -> Dict:
-    with path.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
-
-
-def _ensure_dir(path: Path) -> None:
-    path.mkdir(parents=True, exist_ok=True)
-
-
-def _plot_main_vs_baseline_metrics(summary: Dict, out_path: Path) -> None:
-    main_metrics = summary["main"]["test_metrics"]
-    base_metrics = summary.get("baseline", {}).get("test_metrics", {})
-    metric_keys = ["HR@5", "HR@10", "NDCG@5", "NDCG@10", "MRR@5", "MRR@10"]
-
-    x = list(range(len(metric_keys)))
-    width = 0.35
-    main_vals = [main_metrics.get(k, 0.0) for k in metric_keys]
-    base_vals = [base_metrics.get(k, 0.0) for k in metric_keys]
-
-    plt.figure(figsize=(10, 5))
-    plt.bar([i - width / 2 for i in x], main_vals, width=width, label="E3-Rec-TM+")
-    if base_metrics:
-        plt.bar([i + width / 2 for i in x], base_vals, width=width, label="Dense Baseline")
-    plt.xticks(x, metric_keys, rotation=20)
+def _bar_plot(labels: list[str], values: list[float], title: str, ylabel: str, out_path: Path) -> None:
+    plt.figure(figsize=(8.5, 4.5))
+    plt.bar(labels, values, color="#4C78A8")
+    plt.title(title)
+    plt.ylabel(ylabel)
     plt.ylim(0.0, 1.0)
-    plt.ylabel("Score")
-    plt.title("Test Ranking Metrics")
     plt.grid(axis="y", linestyle="--", alpha=0.4)
-    plt.legend()
+    plt.xticks(rotation=20, ha="right")
+    for idx, val in enumerate(values):
+        plt.text(idx, val, f"{val:.3f}", ha="center", va="bottom", fontsize=8)
     plt.tight_layout()
-    plt.savefig(out_path, dpi=160)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    plt.savefig(out_path, dpi=180)
     plt.close()
 
 
-def _plot_efficiency(summary: Dict, out_path: Path) -> None:
-    main = summary["main"]
-    baseline = summary.get("baseline")
-    labels = ["Train Epoch Sec", "Inference ms/Batch", "Params (K)"]
-    main_vals = [
-        float(main["avg_epoch_seconds"]),
-        float(main["test_metrics"]["inference_ms_per_batch"]),
-        float(main["num_parameters"]) / 1000.0,
-    ]
+def generate_required_plots(config: dict, run_outputs: Dict[str, Dict[str, dict]]) -> None:
+    results_root = Path(config["output"]["results_root"])
+    main_models = ["gru4rec", "sasrec", "lightgcn", "dense_baseline", "FULL"]
+    main_labels = ["GRU4Rec", "SASRec", "LightGCN", "Dense", "E3-Rec-TM"]
 
-    plt.figure(figsize=(8, 4.5))
-    x = [0, 1, 2]
-    width = 0.35
-    plt.bar([i - width / 2 for i in x], main_vals, width=width, label="E3-Rec-TM+")
-    if baseline:
-        base_vals = [
-            float(baseline["avg_epoch_seconds"]),
-            float(baseline["test_metrics"]["inference_ms_per_batch"]),
-            float(baseline["num_parameters"]) / 1000.0,
-        ]
-        plt.bar([i + width / 2 for i in x], base_vals, width=width, label="Dense Baseline")
-    plt.xticks(x, labels)
-    plt.title("Efficiency Profile")
-    plt.grid(axis="y", linestyle="--", alpha=0.4)
-    plt.legend()
-    plt.tight_layout()
-    plt.savefig(out_path, dpi=160)
-    plt.close()
+    for dataset in ["beauty", "ml1m"]:
+        metrics = run_outputs[dataset]
+        hr10 = [metrics[name]["HR@10"] for name in main_models]
+        ndcg10 = [metrics[name]["NDCG@10"] for name in main_models]
 
+        _bar_plot(
+            labels=main_labels,
+            values=hr10,
+            title=f"HR@10 Comparison ({dataset})",
+            ylabel="HR@10",
+            out_path=results_root / dataset / f"hr10_bar_{dataset}.png",
+        )
+        _bar_plot(
+            labels=main_labels,
+            values=ndcg10,
+            title=f"NDCG@10 Comparison ({dataset})",
+            ylabel="NDCG@10",
+            out_path=results_root / dataset / f"ndcg10_bar_{dataset}.png",
+        )
 
-def _plot_preprocess_stats(summary: Dict, out_path: Path) -> None:
-    stats = summary.get("preprocess_stats", {})
-    keys = [
-        "num_interactions_after_filtering",
-        "num_users",
-        "num_items",
-        "num_train_samples",
-        "num_val_samples",
-        "num_test_samples",
-    ]
-    vals = [int(stats.get(k, 0)) for k in keys]
-    labels = [
-        "Interactions",
-        "Users",
-        "Items",
-        "Train Samples",
-        "Val Samples",
-        "Test Samples",
-    ]
+    beauty_metrics = run_outputs["beauty"]
+    ablation_order = ["FULL", "NO_GNN", "NO_ROUTER", "NO_META", "SEQ_ONLY", "NO_IB"]
+    hr10 = [beauty_metrics[name]["HR@10"] for name in ablation_order]
+    ndcg10 = [beauty_metrics[name]["NDCG@10"] for name in ablation_order]
 
-    plt.figure(figsize=(10, 4.5))
-    plt.bar(labels, vals, color="#4C78A8")
-    plt.xticks(rotation=20)
-    plt.title("Preprocess Snapshot")
-    plt.grid(axis="y", linestyle="--", alpha=0.4)
-    for idx, val in enumerate(vals):
-        plt.text(idx, val, str(val), ha="center", va="bottom", fontsize=8)
-    plt.tight_layout()
-    plt.savefig(out_path, dpi=160)
-    plt.close()
-
-
-def _plot_cross_run_trend(run_summaries: List[Tuple[str, Dict]], out_path: Path) -> None:
-    run_names = [name for name, _ in run_summaries]
-    hr10_vals = [summary["main"]["test_metrics"].get("HR@10", 0.0) for _, summary in run_summaries]
-    ndcg10_vals = [summary["main"]["test_metrics"].get("NDCG@10", 0.0) for _, summary in run_summaries]
-    tradeoff = [summary.get("comparison", {}).get("main_tradeoff_score", 0.0) for _, summary in run_summaries]
-
-    plt.figure(figsize=(11, 5))
-    plt.plot(run_names, hr10_vals, marker="o", label="Main HR@10")
-    plt.plot(run_names, ndcg10_vals, marker="o", label="Main NDCG@10")
-    plt.plot(run_names, tradeoff, marker="o", label="Main Tradeoff Score")
-    plt.xticks(rotation=30, ha="right")
-    plt.title("Cross-Run Metric Trend")
-    plt.grid(axis="y", linestyle="--", alpha=0.4)
-    plt.legend()
-    plt.tight_layout()
-    plt.savefig(out_path, dpi=160)
-    plt.close()
-
-
-def generate_visualizations(results_dir: Path, output_dir: Path) -> None:
-    run_paths = _load_summary_paths(results_dir)
-    _ensure_dir(output_dir)
-
-    loaded: List[Tuple[str, Dict]] = []
-    for run_name, summary_path in run_paths:
-        summary = _read_json(summary_path)
-        loaded.append((run_name, summary))
-
-        run_out = output_dir / run_name
-        _ensure_dir(run_out)
-        _plot_main_vs_baseline_metrics(summary, run_out / "test_metrics.png")
-        _plot_efficiency(summary, run_out / "efficiency.png")
-        _plot_preprocess_stats(summary, run_out / "preprocess.png")
-
-    if loaded:
-        _plot_cross_run_trend(loaded, output_dir / "cross_run_trend.png")
-
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Generate run-wise visualizations from result summaries.")
-    parser.add_argument("--results-dir", type=str, default="results", help="Directory containing run outputs.")
-    parser.add_argument(
-        "--output-dir",
-        type=str,
-        default="visualization/run_wise",
-        help="Directory to write visualization PNG files.",
+    _bar_plot(
+        labels=ablation_order,
+        values=hr10,
+        title="Beauty Ablation HR@10",
+        ylabel="HR@10",
+        out_path=results_root / "beauty" / "ablation_hr10_beauty.png",
     )
-    return parser.parse_args()
-
-
-def main() -> None:
-    args = parse_args()
-    results_dir = Path(args.results_dir)
-    output_dir = Path(args.output_dir)
-    if not results_dir.exists():
-        raise FileNotFoundError(f"Results directory not found: {results_dir}")
-    generate_visualizations(results_dir=results_dir, output_dir=output_dir)
-    print(f"Visualizations generated in: {output_dir}")
-
-
-if __name__ == "__main__":
-    main()
+    _bar_plot(
+        labels=ablation_order,
+        values=ndcg10,
+        title="Beauty Ablation NDCG@10",
+        ylabel="NDCG@10",
+        out_path=results_root / "beauty" / "ablation_ndcg10_beauty.png",
+    )
