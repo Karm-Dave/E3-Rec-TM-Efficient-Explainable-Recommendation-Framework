@@ -11,12 +11,12 @@ data:
   raw_reviews_path: data/raw/All_Beauty_5.json
   raw_meta_path: data/raw/meta_All_Beauty.json
   processed_dir: data/processed
-  fraction: 0.6
+  fraction: 0.7
 
 preprocess:
   min_rating: 4.0
-  min_user_interactions: 4
-  min_item_interactions: 2
+  min_user_interactions: 5
+  min_item_interactions: 5
   max_raw_records: null
   max_seq_len: 50
   graph_window_size: 3
@@ -48,7 +48,7 @@ training:
   run_preprocess: true
   contrastive_pretrain_epochs: 1
   contrastive_batch_size: 256
-  epochs: 3
+  epochs: 4
   baseline_epochs: 2
   batch_size: 128
   learning_rate: 0.001

@@ -12,3 +12,9 @@ checkpoints/
 *.pkl
 *.pt
 *.log
+visualization/
+.DS_Store
+.idea/
+.vscode/
+*.ipynb_checkpoints
+revert.txt
