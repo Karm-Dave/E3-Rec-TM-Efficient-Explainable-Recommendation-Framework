@@ -8,3 +8,11 @@ Revert Log for E3-Rec-TM+
 2. Robust evaluation + tuned subset config + baseline trade-off comparison + docs
    Commit: 535fc3a
    Revert command: git reset --hard 535fc3a
+
+3. Fix sparse-transformer NaN instability and left-padding user-indexing bug (major accuracy recovery)
+   Commit: 57ca20c
+   Revert command: git reset --hard 57ca20c
+
+4. Add visualization pipeline and run-wise metric/efficiency plots
+   Commit: 2cf490b
+   Revert command: git reset --hard 2cf490b
