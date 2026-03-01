@@ -16,3 +16,7 @@ Revert Log for E3-Rec-TM+
 4. Add visualization pipeline and run-wise metric/efficiency plots
    Commit: 2cf490b
    Revert command: git reset --hard 2cf490b
+
+5. HR@10 > 0.92 local tuning profile (exp branch config-only adjustment)
+   Commit: 5e7eabe
+   Revert command: git reset --hard 5e7eabe
