@@ -53,6 +53,20 @@ Outputs:
 .\.venv\Scripts\python -m pytest -q
 ```
 
+## Visualizations
+
+Generate run-wise plots:
+
+```powershell
+.\.venv\Scripts\python visualization\visualization.py --results-dir results --output-dir visualization\run_wise
+```
+
+Outputs include:
+- `visualization/run_wise/<run_id>/test_metrics.png`
+- `visualization/run_wise/<run_id>/efficiency.png`
+- `visualization/run_wise/<run_id>/preprocess.png`
+- `visualization/run_wise/cross_run_trend.png`
+
 ## Defensibility notes
 
 - Performance/efficiency claims are tied to values inside `results/latest/summary.json`.
