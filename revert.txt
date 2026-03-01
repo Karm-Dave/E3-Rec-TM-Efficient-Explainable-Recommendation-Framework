@@ -24,3 +24,7 @@ Revert Log for E3-Rec-TM+
 6. Two-dataset experiment-board refactor (shared preprocessing, registry models, unified trainer)
    Commit: fd1f980
    Revert command: git reset --hard fd1f980
+
+7. Add staged run scripts plus tqdm/print progress logging for full-board execution
+   Commit: e36dab6
+   Revert command: git reset --hard e36dab6
