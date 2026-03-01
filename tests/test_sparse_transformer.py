@@ -24,3 +24,20 @@ def test_sparse_transformer_output_shape():
     mask = torch.zeros(4, 10, dtype=torch.bool)
     out = encoder(x, key_padding_mask=mask)
     assert out.shape == x.shape
+
+
+def test_sparse_transformer_no_nan_with_heavy_left_padding():
+    encoder = SparseTransformerEncoder(
+        embed_dim=16,
+        num_heads=4,
+        ff_dim=32,
+        n_layers=2,
+        dropout=0.0,
+        window_size=3,
+    )
+    # Only final two positions are real tokens.
+    x = torch.randn(2, 12, 16)
+    pad_mask = torch.ones(2, 12, dtype=torch.bool)
+    pad_mask[:, -2:] = False
+    out = encoder(x, key_padding_mask=pad_mask)
+    assert not torch.isnan(out).any()

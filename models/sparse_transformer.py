@@ -39,6 +39,8 @@ class SparseTransformerBlock(nn.Module):
             key_padding_mask=key_padding_mask,
             need_weights=False,
         )
+        # Fully-masked query rows can yield NaNs in attention output; sanitize in-place.
+        attn_out = torch.nan_to_num(attn_out, nan=0.0, posinf=0.0, neginf=0.0)
         x = self.norm1(x + self.dropout(attn_out))
         ff_out = self.ff(x)
         x = self.norm2(x + self.dropout(ff_out))
@@ -70,4 +72,7 @@ class SparseTransformerEncoder(nn.Module):
         out = x
         for block in self.blocks:
             out = block(out, attn_mask=attn_mask, key_padding_mask=key_padding_mask)
+            if key_padding_mask is not None:
+                # Keep padded token states as exact zeros so they cannot contaminate later layers.
+                out = out.masked_fill(key_padding_mask.unsqueeze(-1), 0.0)
         return out

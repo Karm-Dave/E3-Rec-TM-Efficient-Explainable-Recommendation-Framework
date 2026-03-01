@@ -34,7 +34,10 @@ class UserEncoder(nn.Module):
         key_padding_mask = ~sequence_mask.bool()
         hidden = self.encoder(x, key_padding_mask=key_padding_mask)
 
-        lengths = sequence_mask.sum(dim=1).long().clamp(min=1) - 1
+        # Histories are left-padded in the data pipeline. We therefore locate the
+        # last valid token from the right instead of using right-padding indices.
+        rev_first_one = torch.argmax(sequence_mask.flip(dims=[1]).long(), dim=1)
+        lengths = (seq_len - 1) - rev_first_one
         batch_indices = torch.arange(batch_size, device=sequence_embeddings.device)
         user_embeddings = hidden[batch_indices, lengths]
         return self.output_norm(user_embeddings), hidden
