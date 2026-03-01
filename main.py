@@ -2,6 +2,8 @@ import argparse
 from pathlib import Path
 from typing import Dict, List
 
+from tqdm.auto import tqdm
+
 from training.trainer import Trainer
 from utils.config import load_config, resolve_device, save_json, seed_everything
 from utils.preprocess import preprocess_all_datasets
@@ -21,11 +23,14 @@ def _save_run_summary(config: dict, dataset: str, variant: str, summary: dict) -
 def _run_dataset(config: dict, dataset: str, variants: List[dict], device) -> Dict[str, dict]:
     trainer = Trainer(config=config, dataset_name=dataset, device=device)
     outputs: Dict[str, dict] = {}
-    for spec in variants:
+    bar = tqdm(variants, desc=f"{dataset} variants", unit="run")
+    for spec in bar:
         seed_everything(int(config["runtime"]["seed"]), bool(config["runtime"]["deterministic"]))
+        print(f"[{dataset}] starting {spec['variant_name']} ({spec['model_name']})")
         summary = trainer.run_single(model_name=spec["model_name"], variant_name=spec["variant_name"])
         outputs[spec["variant_name"]] = summary
         _save_run_summary(config, dataset, spec["variant_name"], summary)
+        bar.set_postfix(HR10=f"{summary['HR@10']:.4f}", NDCG10=f"{summary['NDCG@10']:.4f}")
         print(f"[{dataset}] {spec['variant_name']} done: HR@10={summary['HR@10']:.4f}")
     return outputs
 
@@ -97,10 +102,13 @@ def main() -> None:
     seed_everything(int(config["runtime"]["seed"]), bool(config["runtime"]["deterministic"]))
     device = resolve_device(str(config["runtime"]["device"]))
     if not args.skip_preprocess:
+        print("Preprocessing datasets: beauty, ml1m")
         preprocess_stats = preprocess_all_datasets(config, datasets=["beauty", "ml1m"])
         save_json(preprocess_stats, Path(config["output"]["tables_root"]) / "preprocess_stats.json")
+        print(f"Preprocess done: {preprocess_stats}")
 
     variants = _build_variants(config)
+    print(f"Running Beauty ({len(variants['beauty'])} runs) and ML-1M ({len(variants['ml1m'])} runs)")
     run_outputs = {
         "beauty": _run_dataset(config, "beauty", variants["beauty"], device=device),
         "ml1m": _run_dataset(config, "ml1m", variants["ml1m"], device=device),

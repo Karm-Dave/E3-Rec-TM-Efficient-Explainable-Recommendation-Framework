@@ -1,10 +1,9 @@
-import time
 from pathlib import Path
 from typing import Dict, List
 
-import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
+from tqdm.auto import tqdm
 
 from losses.contrastive import info_nce_loss
 from losses.info_bottleneck import InformationBottleneckLoss
@@ -115,6 +114,10 @@ class Trainer:
         if not hasattr(model, "item_encoder"):
             return
 
+        print(
+            f"[{self.dataset_name}] contrastive pretrain: epochs={pre_epochs}, "
+            f"batch_size={int(self.config['training']['contrastive_batch_size'])}"
+        )
         optimizer = torch.optim.Adam(
             model.item_encoder.parameters(),
             lr=float(self.config["training"]["learning_rate"]),
@@ -125,9 +128,9 @@ class Trainer:
         temp = float(self.config["losses"]["contrastive_temperature"])
 
         model.train()
-        for _ in range(pre_epochs):
+        for _ in tqdm(range(pre_epochs), desc=f"{self.dataset_name} contrastive", unit="epoch", leave=False):
             perm = item_ids[torch.randperm(item_ids.size(0), device=self.device)]
-            for start in range(0, perm.size(0), batch_size):
+            for start in tqdm(range(0, perm.size(0), batch_size), desc="contrastive batch", unit="batch", leave=False):
                 batch = perm[start : start + batch_size]
                 view_a = model.item_encoder.augment(batch)
                 view_b = model.item_encoder.augment(batch)
@@ -180,12 +183,17 @@ class Trainer:
         patience = int(self.config["training"]["patience"])
         max_epochs = int(self.config["training"]["epochs"])
         early_metric = str(self.config["training"]["early_stopping_metric"])
-        epoch_times = []
+        print(
+            f"[{self.dataset_name}/{variant_name}] training start | model={model_name} | "
+            f"epochs={max_epochs} | batch_size={int(self.config['training']['batch_size'])}"
+        )
 
-        for epoch in range(max_epochs):
+        epoch_bar = tqdm(range(max_epochs), desc=f"{self.dataset_name}/{variant_name}", unit="epoch")
+        for epoch in epoch_bar:
             model.train()
-            t0 = time.perf_counter()
-            for batch in train_loader:
+            batch_bar = tqdm(train_loader, desc=f"epoch {epoch + 1}/{max_epochs}", unit="batch", leave=False)
+            last_loss = 0.0
+            for step, batch in enumerate(batch_bar, start=1):
                 positives = batch["targets"]
                 negatives = _sample_negatives(
                     positives=positives,
@@ -214,7 +222,9 @@ class Trainer:
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), float(self.config["training"]["gradient_clip"]))
                 optimizer.step()
-            epoch_times.append(time.perf_counter() - t0)
+                last_loss = float(loss.item())
+                if step % 50 == 0:
+                    batch_bar.set_postfix(loss=f"{last_loss:.4f}")
 
             val_metrics = evaluate_ranking(
                 model=model,
@@ -234,7 +244,20 @@ class Trainer:
             else:
                 no_improve += 1
                 if no_improve >= patience:
+                    print(
+                        f"[{self.dataset_name}/{variant_name}] early stop at epoch {epoch + 1} "
+                        f"(best {early_metric}={best_metric:.4f} @ epoch {best_epoch + 1})"
+                    )
                     break
+            epoch_bar.set_postfix(
+                val=f"{metric_value:.4f}",
+                best=f"{best_metric:.4f}",
+                loss=f"{last_loss:.4f}",
+            )
+            print(
+                f"[{self.dataset_name}/{variant_name}] epoch {epoch + 1}/{max_epochs} | "
+                f"loss={last_loss:.4f} | val_{early_metric}={metric_value:.4f} | best={best_metric:.4f}"
+            )
 
         checkpoint = torch.load(best_ckpt, map_location=self.device)
         model.load_state_dict(checkpoint["model_state_dict"])
@@ -246,6 +269,10 @@ class Trainer:
             batch_size=int(self.config["evaluation"]["batch_size"]),
             k_values=self.ks,
             device=self.device,
+        )
+        print(
+            f"[{self.dataset_name}/{variant_name}] test | HR@10={test_metrics.get('HR@10', 0.0):.4f} | "
+            f"NDCG@10={test_metrics.get('NDCG@10', 0.0):.4f} | MRR@10={test_metrics.get('MRR@10', 0.0):.4f}"
         )
 
         return {
@@ -261,5 +288,4 @@ class Trainer:
             "NumItems": int(self.stats["num_items"]),
             "AvgSeqLen": float(self.stats["avg_seq_len"]),
             "BestEpoch": int(best_epoch),
-            "AvgEpochSeconds": float(np.mean(epoch_times)) if epoch_times else 0.0,
         }
