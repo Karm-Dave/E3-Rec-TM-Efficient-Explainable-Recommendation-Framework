@@ -267,9 +267,12 @@ class Trainer:
         }
 
     @staticmethod
-    def _tradeoff_score(metrics: Dict[str, float], avg_epoch_seconds: float) -> float:
+    def _tradeoff_score(metrics: Dict[str, float], avg_epoch_seconds: float, num_parameters: int) -> float:
         hr10 = float(metrics.get("HR@10", 0.0))
-        return hr10 / max(avg_epoch_seconds, 1e-6)
+        ndcg10 = float(metrics.get("NDCG@10", 0.0))
+        quality = 0.5 * hr10 + 0.5 * ndcg10
+        efficiency_penalty = max(avg_epoch_seconds, 1e-6) * float(np.log10(max(num_parameters, 10)))
+        return quality / max(efficiency_penalty, 1e-6)
 
     def run(self) -> Dict[str, dict]:
         main_result = self._train_single(run_name="e3_rectm_plus")
@@ -278,9 +281,12 @@ class Trainer:
         if bool(self.config["training"].get("run_baseline_comparison", False)):
             baseline_override = {
                 "model": {
+                    "embedding_dim": 96,
                     "use_gnn": False,
                     "use_meta_adapter": False,
                     "use_mi_router": False,
+                    "n_layers": 3,
+                    "ff_dim": 192,
                     "sparse_window_size": int(self.config["preprocess"]["max_seq_len"]),
                 },
                 "losses": {
@@ -296,13 +302,21 @@ class Trainer:
             baseline_result = self._train_single(run_name="dense_baseline", config_override=baseline_override)
             output["baseline"] = baseline_result
 
-            main_score = self._tradeoff_score(main_result["test_metrics"], main_result["avg_epoch_seconds"])
-            base_score = self._tradeoff_score(baseline_result["test_metrics"], baseline_result["avg_epoch_seconds"])
+            main_score = self._tradeoff_score(
+                main_result["test_metrics"],
+                main_result["avg_epoch_seconds"],
+                main_result["num_parameters"],
+            )
+            base_score = self._tradeoff_score(
+                baseline_result["test_metrics"],
+                baseline_result["avg_epoch_seconds"],
+                baseline_result["num_parameters"],
+            )
             output["comparison"] = {
                 "main_tradeoff_score": main_score,
                 "baseline_tradeoff_score": base_score,
                 "main_is_better": bool(main_score > base_score),
-                "definition": "HR@10 divided by average epoch seconds",
+                "definition": "0.5*(HR@10 + NDCG@10) divided by avg_epoch_seconds*log10(num_parameters)",
             }
 
         return output

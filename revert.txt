@@ -1,6 +1,6 @@
 Revert Log for E3-Rec-TM+
 =========================
 
-1. [pending] Initial scaffold and tests
-   Commit: [pending]
-   Revert command: git reset --hard [pending]
+1. Initial scaffold and tests
+   Commit: 926a736
+   Revert command: git reset --hard 926a736
