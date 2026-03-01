@@ -4,3 +4,7 @@ Revert Log for E3-Rec-TM+
 1. Initial scaffold and tests
    Commit: 926a736
    Revert command: git reset --hard 926a736
+
+2. Robust evaluation + tuned subset config + baseline trade-off comparison + docs
+   Commit: 535fc3a
+   Revert command: git reset --hard 535fc3a
