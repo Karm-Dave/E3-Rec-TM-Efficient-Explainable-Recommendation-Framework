@@ -20,3 +20,7 @@ Revert Log for E3-Rec-TM+
 5. HR@10 > 0.92 local tuning profile (exp branch config-only adjustment)
    Commit: 5e7eabe
    Revert command: git reset --hard 5e7eabe
+
+6. README overhaul with full pipeline and module-level documentation
+   Commit: a91bce3
+   Revert command: git reset --hard a91bce3
